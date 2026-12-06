@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   onAuthStateChanged,
   signInWithPopup,
@@ -283,11 +283,6 @@ export default function App() {
     }
   };
 
-  const getScannerAuthToken = useCallback(async (): Promise<string | null> => {
-    if (!auth.currentUser) return null;
-    return await auth.currentUser.getIdToken();
-  }, []);
-
   const handleSaveScannedEntries = async (entries: TransactionInput[]) => {
     if (!authedUid) return;
     await createTransactionBatch(authedUid, entries);
@@ -389,7 +384,7 @@ export default function App() {
 
   const navItems: { id: ActiveTab; label: string; icon: typeof LayoutDashboard }[] = [
     { id: 'overview', label: 'Tổng quan', icon: LayoutDashboard },
-    { id: 'scanner', label: 'Quét ảnh món hàng', icon: Camera },
+    { id: 'scanner', label: 'Chụp ảnh món hàng', icon: Camera },
     { id: 'ledger', label: 'Nhật ký thu chi', icon: ListOrdered },
     { id: 'budget', label: 'Hạn mức tháng', icon: Target },
     ...(isAdminUser ? [{ id: 'admin' as const, label: 'Quản lý tài khoản', icon: Users }] : []),
@@ -591,7 +586,7 @@ export default function App() {
             </button>
             <h1 className="text-base sm:text-lg font-semibold text-slate-900 truncate">
               {activeTab === 'overview' && `Tổng quan · ${formatMonthLabel(selectedMonth)}`}
-              {activeTab === 'scanner' && 'Chụp ảnh nhận diện món hàng'}
+              {activeTab === 'scanner' && 'Chụp ảnh món hàng & Nhập thu chi'}
               {activeTab === 'ledger' && `Nhật ký thu chi · ${formatMonthLabel(selectedMonth)}`}
               {activeTab === 'budget' && `Hạn mức · ${formatMonthLabel(selectedMonth)}`}
               {activeTab === 'admin' && 'Quản trị tài khoản Cloud'}
@@ -786,7 +781,7 @@ export default function App() {
                     className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg hover:bg-emerald-100 transition-colors cursor-pointer whitespace-nowrap"
                   >
                     <Camera className="w-3.5 h-3.5" />
-                    <span>Quét ảnh món hàng</span>
+                    <span>Chụp ảnh món hàng</span>
                   </button>
                   <button
                     type="button"
@@ -832,7 +827,6 @@ export default function App() {
           {activeTab === 'scanner' && (
             <PhotoExpenseScanner
               currency={currency}
-              getAuthToken={getScannerAuthToken}
               onSaveEntries={handleSaveScannedEntries}
               onGoToLedger={() => setActiveTab('ledger')}
             />

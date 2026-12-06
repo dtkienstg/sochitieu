@@ -98,25 +98,13 @@ export interface MonthlyBudget {
   updatedAt?: unknown;
 }
 
-export interface RecognizedExpenseItem {
+export interface PhotoLedgerEntry {
   id: string;
   selected: boolean;
+  type: TransactionType;
   name: string;
   quantity: number;
   unitPrice: number;
   totalPrice: number;
   category: string;
-  isEstimatedPrice: boolean;
-}
-
-export interface RecognizeItemsResponse {
-  summary: string;
-  items: Array<{
-    name: string;
-    quantity: number;
-    unitPrice: number;
-    totalPrice: number;
-    category: string;
-    isEstimatedPrice: boolean;
-  }>;
 }

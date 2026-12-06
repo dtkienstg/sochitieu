@@ -128,7 +128,7 @@ export function SignInView({
               Ghi chép chi thu mỗi ngày, đồng bộ đám mây hoàn toàn miễn phí.
             </h1>
             <p className="text-sm sm:text-base text-slate-300 leading-relaxed">
-              Tạo tài khoản nhanh chỉ với tên đăng nhập và mật khẩu (không cần email), theo dõi chi tiêu hằng ngày và quản lý toàn bộ tài khoản con trên Cloud Firestore.
+              Tạo tài khoản nhanh chỉ với tên đăng nhập và mật khẩu (không cần email), chụp ảnh món hàng để mở bảng nhập liệu thu chi và đồng bộ trực tiếp trên Cloud Firestore.
             </p>
           </div>
 
