@@ -25,6 +25,7 @@ import {
   adminFetchAccountTransactions,
   adminToggleAccountActive,
   adminUpdateAccountRole,
+  isSyntheticUsernameEmail,
   sendAccountPasswordReset,
   subscribeAllCloudAccounts,
 } from '../services/ledgerService';
@@ -43,7 +44,7 @@ export function AdminPanel({ currentUid }: AdminPanelProps) {
 
   // Create sub-account modal
   const [createOpen, setCreateOpen] = useState(false);
-  const [newEmail, setNewEmail] = useState('');
+  const [newUsername, setNewUsername] = useState('');
   const [newDisplayName, setNewDisplayName] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [newCurrency, setNewCurrency] = useState<CurrencyCode>('VND');
@@ -82,7 +83,9 @@ export function AdminPanel({ currentUid }: AdminPanelProps) {
     if (!q) return accounts;
     return accounts.filter(
       (a) =>
-        a.email.toLowerCase().includes(q) || a.displayName.toLowerCase().includes(q)
+        (a.username || '').toLowerCase().includes(q) ||
+        a.email.toLowerCase().includes(q) ||
+        a.displayName.toLowerCase().includes(q)
     );
   }, [accounts, searchQuery]);
 
@@ -114,14 +117,14 @@ export function AdminPanel({ currentUid }: AdminPanelProps) {
     setIsCreating(true);
     try {
       await adminCreateSubAccount({
-        email: newEmail,
+        username: newUsername,
         displayName: newDisplayName,
         password: newPassword,
         currency: newCurrency,
       });
-      setToastMessage(`Đã tạo tài khoản con ${newEmail.trim().toLowerCase()} và gửi email xác minh.`);
+      setToastMessage(`Đã tạo tài khoản con @${newUsername.trim().toLowerCase()} sẵn sàng sử dụng ngay.`);
       setCreateOpen(false);
-      setNewEmail('');
+      setNewUsername('');
       setNewDisplayName('');
       setNewPassword('');
       setNewCurrency('VND');
@@ -274,7 +277,7 @@ export function AdminPanel({ currentUid }: AdminPanelProps) {
           <div>
             <h2 className="text-base font-semibold text-slate-900">Danh sách tài khoản Cloud</h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Tạo tài khoản con, xem nhật ký giao dịch, cấp quyền quản trị, gửi email đặt lại mật khẩu hoặc khóa truy cập.
+              Tạo nhanh tài khoản con bằng tên đăng nhập, xem nhật ký giao dịch, cấp quyền quản trị hoặc khóa truy cập.
             </p>
           </div>
 
@@ -285,7 +288,7 @@ export function AdminPanel({ currentUid }: AdminPanelProps) {
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Tìm tên hoặc email..."
+                placeholder="Tìm tên hoặc username..."
                 aria-label="Tìm kiếm tài khoản"
                 className="pl-9 pr-3 py-2 text-sm border border-slate-200 rounded-lg bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600 w-56"
               />
@@ -323,7 +326,7 @@ export function AdminPanel({ currentUid }: AdminPanelProps) {
                   : 'Không tìm thấy tài khoản phù hợp'}
               </p>
               <p className="text-xs text-slate-500">
-                Bấm “Tạo tài khoản con” để cấp tài khoản mới hoặc người dùng tự đăng ký bằng Google / Email.
+                Bấm “Tạo tài khoản con” để cấp tài khoản mới hoặc người dùng tự đăng ký ngoài màn hình chính.
               </p>
             </div>
           </div>
@@ -349,6 +352,8 @@ export function AdminPanel({ currentUid }: AdminPanelProps) {
                   const isBootstrappedAdmin =
                     acc.email.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase();
                   const isProtected = isSelf || isBootstrappedAdmin;
+                  const accountIdentifier = acc.username ? `@${acc.username}` : acc.email;
+                  const hasRealEmail = !isSyntheticUsernameEmail(acc.email);
 
                   return (
                     <tr key={acc.userId} className="hover:bg-slate-50/60 transition-colors">
@@ -372,7 +377,7 @@ export function AdminPanel({ currentUid }: AdminPanelProps) {
                               {isSelf ? ' (Bạn)' : ''}
                             </p>
                             <p className="text-xs text-slate-500 font-mono truncate">
-                              {acc.email} · {acc.currency}
+                              {accountIdentifier} · {acc.currency}
                             </p>
                           </div>
                         </div>
@@ -442,21 +447,23 @@ export function AdminPanel({ currentUid }: AdminPanelProps) {
                                 onClick={() => handleInspect(acc)}
                                 disabled={isInspectLoading}
                                 title="Xem giao dịch của tài khoản này"
-                                aria-label={`Xem giao dịch ${acc.email}`}
+                                aria-label={`Xem giao dịch ${accountIdentifier}`}
                                 className="p-2 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
                               >
                                 <Eye className="w-4 h-4" />
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => handleSendPasswordReset(acc)}
-                                disabled={isBusy}
-                                title="Gửi email đặt lại mật khẩu"
-                                aria-label={`Gửi đặt lại mật khẩu ${acc.email}`}
-                                className="p-2 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
-                              >
-                                <KeyRound className="w-4 h-4" />
-                              </button>
+                              {hasRealEmail && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleSendPasswordReset(acc)}
+                                  disabled={isBusy}
+                                  title="Gửi email đặt lại mật khẩu"
+                                  aria-label={`Gửi đặt lại mật khẩu ${acc.email}`}
+                                  className="p-2 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
+                                >
+                                  <KeyRound className="w-4 h-4" />
+                                </button>
+                              )}
                               {!isProtected && (
                                 <>
                                   <button
@@ -470,8 +477,8 @@ export function AdminPanel({ currentUid }: AdminPanelProps) {
                                     }
                                     aria-label={
                                       acc.role === 'admin'
-                                        ? `Thu hồi quyền admin ${acc.email}`
-                                        : `Cấp quyền admin ${acc.email}`
+                                        ? `Thu hồi quyền admin ${accountIdentifier}`
+                                        : `Cấp quyền admin ${accountIdentifier}`
                                     }
                                     className="p-2 text-slate-500 hover:text-emerald-700 hover:bg-emerald-50 rounded-lg transition-colors cursor-pointer"
                                   >
@@ -488,8 +495,8 @@ export function AdminPanel({ currentUid }: AdminPanelProps) {
                                     title={acc.isActive ? 'Khóa tài khoản' : 'Mở khóa tài khoản'}
                                     aria-label={
                                       acc.isActive
-                                        ? `Khóa ${acc.email}`
-                                        : `Mở khóa ${acc.email}`
+                                        ? `Khóa ${accountIdentifier}`
+                                        : `Mở khóa ${accountIdentifier}`
                                     }
                                     className={`p-2 rounded-lg transition-colors cursor-pointer ${
                                       acc.isActive
@@ -507,7 +514,7 @@ export function AdminPanel({ currentUid }: AdminPanelProps) {
                                     type="button"
                                     onClick={() => setConfirmDeleteId(acc.userId)}
                                     title="Xóa hồ sơ tài khoản"
-                                    aria-label={`Xóa ${acc.email}`}
+                                    aria-label={`Xóa ${accountIdentifier}`}
                                     className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
                                   >
                                     <Trash2 className="w-4 h-4" />
@@ -561,17 +568,19 @@ export function AdminPanel({ currentUid }: AdminPanelProps) {
                 />
               </div>
               <div className="space-y-1.5">
-                <label htmlFor="admin-new-email" className="text-xs font-medium text-slate-700 block">
-                  Email đăng nhập
+                <label htmlFor="admin-new-user" className="text-xs font-medium text-slate-700 block">
+                  Tên đăng nhập (không cần email)
                 </label>
                 <input
-                  id="admin-new-email"
-                  type="email"
+                  id="admin-new-user"
+                  type="text"
                   required
-                  value={newEmail}
-                  onChange={(e) => setNewEmail(e.target.value)}
-                  placeholder="vd: thanhvien@gmail.com"
-                  className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                  minLength={3}
+                  maxLength={32}
+                  value={newUsername}
+                  onChange={(e) => setNewUsername(e.target.value)}
+                  placeholder="vd: user01 (chữ thường, số, _, ., -)"
+                  className="w-full px-3.5 py-2.5 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
                 />
               </div>
               <div className="grid grid-cols-2 gap-3">
@@ -607,7 +616,7 @@ export function AdminPanel({ currentUid }: AdminPanelProps) {
                 </div>
               </div>
               <p className="text-xs text-slate-500 leading-relaxed">
-                Hệ thống sẽ tạo tài khoản Firebase Auth và gửi email xác minh tới địa chỉ trên để thành viên kích hoạt trong lần đăng nhập đầu tiên.
+                Tài khoản con sau khi tạo có thể đăng nhập ngay lập tức bằng tên đăng nhập và mật khẩu vừa cấp, không cần xác thực email.
               </p>
               {createError && (
                 <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 leading-relaxed">
@@ -649,7 +658,10 @@ export function AdminPanel({ currentUid }: AdminPanelProps) {
                   Nhật ký của {inspectTarget.account.displayName}
                 </h3>
                 <p className="text-xs text-slate-500 font-mono">
-                  {inspectTarget.account.email} · {inspectTarget.transactions.length} giao dịch gần nhất
+                  {inspectTarget.account.username
+                    ? `@${inspectTarget.account.username}`
+                    : inspectTarget.account.email}{' '}
+                  · {inspectTarget.transactions.length} giao dịch gần nhất
                 </p>
               </div>
               <button

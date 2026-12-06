@@ -13,10 +13,6 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    function isEmailVerified() {
-      return isSignedIn() && request.auth.token.email_verified == true;
-    }
-
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
@@ -33,16 +29,19 @@ service cloud.firestore {
       return resource.data;
     }
 
-    function isVerifiedOwner(userId) {
-      return isEmailVerified() && request.auth.uid == userId;
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
     }
 
+    // Bootstrapped admin strictly requires verified owner email
     function isBootstrappedAdmin() {
-      return isEmailVerified() && request.auth.token.email == 'kienm3525002@gstudent.ctu.edu.vn';
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == 'kienm3525002@gstudent.ctu.edu.vn';
     }
 
     function isAdmin() {
-      return isEmailVerified() && (
+      return isSignedIn() && (
         isBootstrappedAdmin() ||
         exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
@@ -61,11 +60,12 @@ service cloud.firestore {
           'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'userId', 'displayName', 'email', 'photoURL', 'role', 'isActive',
+          'userId', 'username', 'displayName', 'email', 'photoURL', 'role', 'isActive',
           'currency', 'seededDemo', 'txCount', 'totalIncome', 'totalExpense',
           'createdAt', 'updatedAt'
         ])
         && data.userId is string && data.userId == userId
+        && (!('username' in data) || (data.username is string && data.username.size() >= 3 && data.username.size() <= 40 && data.username.matches('^[a-z0-9_.\\-]+$')))
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
         && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500))
@@ -118,7 +118,7 @@ service cloud.firestore {
 
     // Admin grant lookup table
     match /admins/{userId} {
-      allow get: if isValidId(userId) && isEmailVerified() && (request.auth.uid == userId || isAdmin());
+      allow get: if isValidId(userId) && isSignedIn() && (request.auth.uid == userId || isAdmin());
       allow list: if isAdmin();
       allow create: if isValidId(userId)
         && isAdmin()
@@ -128,26 +128,26 @@ service cloud.firestore {
       allow delete: if isValidId(userId) && isAdmin() && userId != request.auth.uid;
     }
 
-    // Cloud user accounts directory (Owner + Verified Admin only for PII isolation)
+    // Cloud user accounts directory (Owner + Admin only for PII isolation)
     match /accounts/{userId} {
-      allow get: if isValidId(userId) && isEmailVerified() && (request.auth.uid == userId || isAdmin());
+      allow get: if isValidId(userId) && isSignedIn() && (request.auth.uid == userId || isAdmin());
 
-      allow list: if isEmailVerified() && (isAdmin() || existing().userId == request.auth.uid);
+      allow list: if isSignedIn() && (isAdmin() || existing().userId == request.auth.uid);
 
       allow create: if isValidId(userId)
-        && isEmailVerified()
+        && isSignedIn()
         && isValidAccountRecord(incoming(), userId)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && (
           // Admin creating a member or bootstrapped admin creating their own admin record
           (isAdmin() && (incoming().role == 'member' || (userId == request.auth.uid && incoming().role == 'admin'))) ||
-          // Standard self-registration: strictly member & active
+          // Standard self-registration (username or Google): strictly member & active
           (request.auth.uid == userId && incoming().role == 'member' && incoming().isActive == true)
         );
 
       allow update: if isValidId(userId)
-        && isEmailVerified()
+        && isSignedIn()
         && isValidAccountRecord(incoming(), userId)
         && incoming().userId == existing().userId
         && incoming().email == existing().email
@@ -161,7 +161,7 @@ service cloud.firestore {
             && existing().isActive == true
             && incoming().role == existing().role
             && incoming().isActive == existing().isActive
-            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'currency', 'seededDemo', 'txCount', 'totalIncome', 'totalExpense', 'updatedAt']))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'username', 'photoURL', 'currency', 'seededDemo', 'txCount', 'totalIncome', 'totalExpense', 'updatedAt']))
         );
 
       allow delete: if isValidId(userId) && isAdmin() && userId != request.auth.uid;
@@ -171,16 +171,16 @@ service cloud.firestore {
     match /users/{userId}/transactions/{transactionId} {
       allow get: if isValidId(userId)
         && isValidId(transactionId)
-        && isEmailVerified()
+        && isSignedIn()
         && (isAdmin() || (request.auth.uid == userId && isAccountActive(userId) && existing().userId == request.auth.uid));
 
       allow list: if isValidId(userId)
-        && isEmailVerified()
+        && isSignedIn()
         && (isAdmin() || (request.auth.uid == userId && isAccountActive(userId) && existing().userId == request.auth.uid));
 
       allow create: if isValidId(userId)
         && isValidId(transactionId)
-        && isVerifiedOwner(userId)
+        && isOwner(userId)
         && isAccountActive(userId)
         && isValidTransaction(incoming(), userId)
         && incoming().createdAt == request.time
@@ -188,7 +188,7 @@ service cloud.firestore {
 
       allow update: if isValidId(userId)
         && isValidId(transactionId)
-        && isVerifiedOwner(userId)
+        && isOwner(userId)
         && isAccountActive(userId)
         && isValidTransaction(incoming(), userId)
         && incoming().userId == existing().userId
@@ -198,7 +198,7 @@ service cloud.firestore {
 
       allow delete: if isValidId(userId)
         && isValidId(transactionId)
-        && isVerifiedOwner(userId)
+        && isOwner(userId)
         && isAccountActive(userId)
         && existing().userId == request.auth.uid;
     }
@@ -207,16 +207,16 @@ service cloud.firestore {
     match /users/{userId}/budgets/{monthId} {
       allow get: if isValidId(userId)
         && isValidMonthId(monthId)
-        && isEmailVerified()
+        && isSignedIn()
         && (isAdmin() || (request.auth.uid == userId && isAccountActive(userId) && existing().userId == request.auth.uid));
 
       allow list: if isValidId(userId)
-        && isEmailVerified()
+        && isSignedIn()
         && (isAdmin() || (request.auth.uid == userId && isAccountActive(userId) && existing().userId == request.auth.uid));
 
       allow create: if isValidId(userId)
         && isValidMonthId(monthId)
-        && isVerifiedOwner(userId)
+        && isOwner(userId)
         && isAccountActive(userId)
         && isValidMonthlyBudget(incoming(), userId, monthId)
         && incoming().createdAt == request.time
@@ -224,7 +224,7 @@ service cloud.firestore {
 
       allow update: if isValidId(userId)
         && isValidMonthId(monthId)
-        && isVerifiedOwner(userId)
+        && isOwner(userId)
         && isAccountActive(userId)
         && isValidMonthlyBudget(incoming(), userId, monthId)
         && incoming().userId == existing().userId
@@ -235,7 +235,7 @@ service cloud.firestore {
 
       allow delete: if isValidId(userId)
         && isValidMonthId(monthId)
-        && isVerifiedOwner(userId)
+        && isOwner(userId)
         && isAccountActive(userId)
         && existing().userId == request.auth.uid;
     }

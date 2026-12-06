@@ -120,10 +120,6 @@ async function requireFirebaseAuth(
     res.status(401).json({ error: 'Phiên đăng nhập không hợp lệ hoặc đã hết hạn.' });
     return;
   }
-  if (!verified.emailVerified) {
-    res.status(403).json({ error: 'Vui lòng xác minh email trước khi sử dụng tính năng này.' });
-    return;
-  }
 
   req.firebaseUser = verified;
   next();

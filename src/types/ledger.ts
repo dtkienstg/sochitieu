@@ -3,9 +3,11 @@ export type CurrencyCode = 'VND' | 'USD';
 export type AccountRole = 'admin' | 'member';
 
 export const BOOTSTRAPPED_ADMIN_EMAIL = 'kienm3525002@gstudent.ctu.edu.vn';
+export const USERNAME_EMAIL_DOMAIN = 'sothuchi.local';
 
 export const BLUEPRINT_LIMITS = {
   UID_PATTERN: /^[a-zA-Z0-9_\-]+$/,
+  USERNAME_PATTERN: /^[a-z0-9_.\-]{3,32}$/,
   DATE_PATTERN: /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/,
   MONTH_PATTERN: /^[0-9]{4}-[0-9]{2}$/,
   NOTE_MAX_LENGTH: 200,
@@ -49,6 +51,7 @@ export const PAYMENT_METHODS = [
 
 export interface CloudAccountRecord {
   userId: string;
+  username?: string;
   displayName: string;
   email: string;
   photoURL?: string;

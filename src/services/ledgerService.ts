@@ -3,7 +3,6 @@ import {
   createUserWithEmailAndPassword,
   getAuth,
   inMemoryPersistence,
-  sendEmailVerification,
   sendPasswordResetEmail,
   setPersistence,
   signOut,
@@ -33,6 +32,7 @@ import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import {
   BLUEPRINT_LIMITS,
   BOOTSTRAPPED_ADMIN_EMAIL,
+  USERNAME_EMAIL_DOMAIN,
   type AccountRole,
   type CloudAccountRecord,
   type CurrencyCode,
@@ -40,6 +40,46 @@ import {
   type TransactionInput,
   type TransactionRecord,
 } from '../types/ledger';
+
+export function normalizeUsername(raw: string): string {
+  return raw.trim().toLowerCase();
+}
+
+export function isSyntheticUsernameEmail(email: string): boolean {
+  return email.trim().toLowerCase().endsWith(`@${USERNAME_EMAIL_DOMAIN}`);
+}
+
+export function extractUsernameFromEmail(email: string): string | undefined {
+  const lower = email.trim().toLowerCase();
+  if (lower.endsWith(`@${USERNAME_EMAIL_DOMAIN}`)) {
+    const part = lower.slice(0, -(`@${USERNAME_EMAIL_DOMAIN}`.length));
+    return BLUEPRINT_LIMITS.USERNAME_PATTERN.test(part) ? part : undefined;
+  }
+  return undefined;
+}
+
+export function resolveLoginIdentifier(identifier: string): {
+  authEmail: string;
+  username?: string;
+  isEmail: boolean;
+} {
+  const trimmed = identifier.trim().toLowerCase();
+  if (trimmed.includes('@')) {
+    return {
+      authEmail: trimmed,
+      username: extractUsernameFromEmail(trimmed),
+      isEmail: !isSyntheticUsernameEmail(trimmed),
+    };
+  }
+  if (!BLUEPRINT_LIMITS.USERNAME_PATTERN.test(trimmed)) {
+    throw new Error('Tên đăng nhập phải dài 3–32 ký tự (chữ thường, số, _, ., -).');
+  }
+  return {
+    authEmail: `${trimmed}@${USERNAME_EMAIL_DOMAIN}`,
+    username: trimmed,
+    isEmail: false,
+  };
+}
 
 export function formatFirebaseAuthError(error: unknown): string {
   const code =
@@ -49,13 +89,13 @@ export function formatFirebaseAuthError(error: unknown): string {
   const msg = error instanceof Error ? error.message : String(error);
 
   if (code === 'auth/operation-not-allowed' || msg.includes('operation-not-allowed')) {
-    return 'Phương thức đăng nhập Email/Mật khẩu chưa được bật trong Firebase Console (Authentication > Sign-in method > Email/Password). Bạn hãy bật tính năng này trong Firebase Console hoặc dùng nút Đăng nhập bằng Google.';
+    return 'Phương thức Email/Password trong Firebase Console chưa được bật. Vui lòng bật Email/Password trong Authentication > Sign-in method hoặc dùng nút Đăng nhập bằng Google.';
   }
   if (code === 'auth/email-already-in-use' || msg.includes('email-already-in-use')) {
-    return 'Email này đã được sử dụng cho một tài khoản khác.';
+    return 'Tên đăng nhập này đã tồn tại. Vui lòng chọn tên đăng nhập khác.';
   }
   if (code === 'auth/invalid-email' || msg.includes('invalid-email')) {
-    return 'Địa chỉ email không đúng định dạng.';
+    return 'Tên đăng nhập chỉ được chứa chữ thường, số và các ký tự _, ., - (3–32 ký tự).';
   }
   if (code === 'auth/weak-password' || msg.includes('weak-password')) {
     return 'Mật khẩu quá yếu. Vui lòng sử dụng tối thiểu 6 ký tự.';
@@ -66,7 +106,7 @@ export function formatFirebaseAuthError(error: unknown): string {
     code === 'auth/user-not-found' ||
     msg.includes('invalid-credential')
   ) {
-    return 'Email hoặc mật khẩu không chính xác.';
+    return 'Tên đăng nhập hoặc mật khẩu không chính xác.';
   }
   if (code === 'auth/too-many-requests' || msg.includes('too-many-requests')) {
     return 'Bạn đã thao tác quá nhiều lần liên tiếp. Vui lòng đợi ít phút rồi thử lại.';
@@ -136,10 +176,17 @@ export function validateTransactionInput(input: TransactionInput): {
 }
 
 function normalizeAccountDoc(uid: string, raw: DocumentData): CloudAccountRecord {
+  const email = String(raw.email ?? '');
+  const username =
+    typeof raw.username === 'string' && raw.username
+      ? raw.username
+      : extractUsernameFromEmail(email);
+
   return {
     userId: String(raw.userId ?? uid),
-    displayName: String(raw.displayName ?? 'Người dùng'),
-    email: String(raw.email ?? ''),
+    username,
+    displayName: String(raw.displayName ?? username ?? 'Người dùng'),
+    email,
     photoURL: typeof raw.photoURL === 'string' && raw.photoURL ? raw.photoURL : undefined,
     role: raw.role === 'admin' ? 'admin' : 'member',
     isActive: raw.isActive !== false,
@@ -153,17 +200,27 @@ function normalizeAccountDoc(uid: string, raw: DocumentData): CloudAccountRecord
   };
 }
 
-export async function ensureCloudAccount(user: User): Promise<CloudAccountRecord> {
+export async function ensureCloudAccount(
+  user: User,
+  overrides?: { username?: string; displayName?: string }
+): Promise<CloudAccountRecord> {
   const path = `accounts/${user.uid}`;
   const accountRef = doc(db, 'accounts', user.uid);
 
   try {
     const snap = await getDoc(accountRef);
-    const safeEmail = (user.email || 'user@example.com')
+    const safeEmail = (user.email || `${user.uid}@${USERNAME_EMAIL_DOMAIN}`)
       .trim()
       .toLowerCase()
       .slice(0, BLUEPRINT_LIMITS.EMAIL_MAX_LENGTH);
-    const safeName = (user.displayName || safeEmail.split('@')[0] || 'Người dùng')
+    const derivedUsername = overrides?.username || extractUsernameFromEmail(safeEmail);
+    const safeName = (
+      overrides?.displayName ||
+      user.displayName ||
+      derivedUsername ||
+      safeEmail.split('@')[0] ||
+      'Người dùng'
+    )
       .trim()
       .slice(0, BLUEPRINT_LIMITS.DISPLAY_NAME_MAX_LENGTH);
     const safePhoto =
@@ -190,6 +247,9 @@ export async function ensureCloudAccount(user: User): Promise<CloudAccountRecord
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       };
+      if (derivedUsername) {
+        payload.username = derivedUsername;
+      }
       if (safePhoto) {
         payload.photoURL = safePhoto;
       }
@@ -197,6 +257,7 @@ export async function ensureCloudAccount(user: User): Promise<CloudAccountRecord
 
       return {
         userId: user.uid,
+        username: derivedUsername,
         displayName: safeName,
         email: safeEmail,
         photoURL: safePhoto,
@@ -211,12 +272,26 @@ export async function ensureCloudAccount(user: User): Promise<CloudAccountRecord
     }
 
     const normalized = normalizeAccountDoc(user.uid, snap.data());
+    const patch: Record<string, unknown> = {};
     if (isBootstrappedAdmin && normalized.role !== 'admin') {
-      await updateDoc(accountRef, {
-        role: 'admin',
-        updatedAt: serverTimestamp(),
-      });
-      return { ...normalized, role: 'admin' };
+      patch.role = 'admin';
+    }
+    if (overrides?.displayName && overrides.displayName.trim() !== normalized.displayName) {
+      patch.displayName = safeName;
+    }
+    if (derivedUsername && derivedUsername !== normalized.username) {
+      patch.username = derivedUsername;
+    }
+
+    if (Object.keys(patch).length > 0) {
+      patch.updatedAt = serverTimestamp();
+      await updateDoc(accountRef, patch);
+      return {
+        ...normalized,
+        role: isBootstrappedAdmin ? 'admin' : normalized.role,
+        displayName: (patch.displayName as string) || normalized.displayName,
+        username: (patch.username as string) || normalized.username,
+      };
     }
 
     return normalized;
@@ -827,16 +902,20 @@ export async function adminDeleteAccountRecord(targetUid: string): Promise<void>
 }
 
 export async function adminCreateSubAccount(input: {
-  email: string;
+  username: string;
   displayName: string;
   password: string;
   currency: CurrencyCode;
 }): Promise<string> {
-  const cleanEmail = input.email.trim().toLowerCase().slice(0, BLUEPRINT_LIMITS.EMAIL_MAX_LENGTH);
-  const cleanName = input.displayName.trim().slice(0, BLUEPRINT_LIMITS.DISPLAY_NAME_MAX_LENGTH);
-  if (!cleanEmail || !cleanEmail.includes('@')) {
-    throw new Error('Vui lòng nhập email hợp lệ cho tài khoản con.');
+  const cleanUsername = normalizeUsername(input.username);
+  if (!BLUEPRINT_LIMITS.USERNAME_PATTERN.test(cleanUsername)) {
+    throw new Error('Tên đăng nhập phải dài 3–32 ký tự (chữ thường, số, _, ., -).');
   }
+  if (cleanUsername === 'admin') {
+    throw new Error('Tên đăng nhập "admin" thuộc quyền quản trị hệ thống.');
+  }
+
+  const cleanName = input.displayName.trim().slice(0, BLUEPRINT_LIMITS.DISPLAY_NAME_MAX_LENGTH);
   if (!cleanName) {
     throw new Error('Vui lòng nhập tên hiển thị.');
   }
@@ -844,6 +923,7 @@ export async function adminCreateSubAccount(input: {
     throw new Error('Mật khẩu tài khoản con cần tối thiểu 6 ký tự.');
   }
 
+  const syntheticEmail = `${cleanUsername}@${USERNAME_EMAIL_DOMAIN}`;
   let secondaryApp: FirebaseApp | null = null;
   let newUid = '';
 
@@ -852,13 +932,12 @@ export async function adminCreateSubAccount(input: {
     const secondaryAuth = getAuth(secondaryApp);
     await setPersistence(secondaryAuth, inMemoryPersistence);
 
-    const cred = await createUserWithEmailAndPassword(secondaryAuth, cleanEmail, input.password);
+    const cred = await createUserWithEmailAndPassword(
+      secondaryAuth,
+      syntheticEmail,
+      input.password
+    );
     await updateProfile(cred.user, { displayName: cleanName });
-    try {
-      await sendEmailVerification(cred.user);
-    } catch {
-      // Non-fatal if verification email hits rate limit; user can resend on first login
-    }
     newUid = cred.user.uid;
     await signOut(secondaryAuth);
   } catch (err) {
@@ -873,8 +952,9 @@ export async function adminCreateSubAccount(input: {
   try {
     await setDoc(doc(db, 'accounts', newUid), {
       userId: newUid,
+      username: cleanUsername,
       displayName: cleanName,
-      email: cleanEmail,
+      email: syntheticEmail,
       role: 'member',
       isActive: true,
       currency: input.currency,

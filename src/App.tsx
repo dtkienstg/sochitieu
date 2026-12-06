@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   onAuthStateChanged,
-  sendEmailVerification,
   signInWithPopup,
   signOut,
   type User,
@@ -14,10 +13,8 @@ import {
   ListOrdered,
   Lock,
   LogOut,
-  MailCheck,
   Menu,
   Plus,
-  RefreshCw,
   ShieldCheck,
   Target,
   TrendingDown,
@@ -84,17 +81,11 @@ function buildSparklinePath(values: number[], width = 120, height = 32): string 
 export default function App() {
   const [authReady, setAuthReady] = useState(false);
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
-  const [emailVerifiedFlag, setEmailVerifiedFlag] = useState(false);
   const [account, setAccount] = useState<CloudAccountRecord | null>(null);
   const [accountLoaded, setAccountLoaded] = useState(false);
 
   const [isGoogleSigningIn, setIsGoogleSigningIn] = useState(false);
   const [googleAuthError, setGoogleAuthError] = useState<string | null>(null);
-
-  // Email verification gate controls
-  const [verifyNotice, setVerifyNotice] = useState<string | null>(null);
-  const [isCheckingVerify, setIsCheckingVerify] = useState(false);
-  const [isResendingVerify, setIsResendingVerify] = useState(false);
 
   // Shared ledger data from Cloud Firestore
   const [transactions, setTransactions] = useState<TransactionRecord[]>([]);
@@ -114,28 +105,16 @@ export default function App() {
     throw fatalError;
   }
 
-  // Unified Firebase Auth listener
+  // Unified Firebase Auth listener (supports Google & username-only accounts directly)
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (nextUser) => {
       setFirebaseUser(nextUser);
-      setVerifyNotice(null);
 
       if (!nextUser) {
-        setEmailVerifiedFlag(false);
         setAccount(null);
         setAccountLoaded(true);
         setTransactions([]);
         setBudgets({});
-        setIsDataLoading(false);
-        setAuthReady(true);
-        return;
-      }
-
-      setEmailVerifiedFlag(nextUser.emailVerified);
-
-      if (!nextUser.emailVerified) {
-        setAccount(null);
-        setAccountLoaded(true);
         setIsDataLoading(false);
         setAuthReady(true);
         return;
@@ -155,14 +134,14 @@ export default function App() {
     return unsub;
   }, []);
 
-  const verifiedUid = firebaseUser && emailVerifiedFlag ? firebaseUser.uid : null;
+  const authedUid = firebaseUser ? firebaseUser.uid : null;
 
   // Live subscription to user's own /accounts/{uid} doc (tracks isActive, role, currency, totals)
   useEffect(() => {
-    if (!verifiedUid || !accountLoaded) return;
+    if (!authedUid || !accountLoaded) return;
 
     const unsub = subscribeCloudAccount(
-      verifiedUid,
+      authedUid,
       (nextAcc) => {
         if (nextAcc) {
           setAccount(nextAcc);
@@ -171,13 +150,13 @@ export default function App() {
       (err) => setFatalError(err)
     );
     return unsub;
-  }, [verifiedUid, accountLoaded]);
+  }, [authedUid, accountLoaded]);
 
   const isAccountActive = account?.isActive === true;
 
-  // Subscribe to transactions and monthly budgets only when verified and active
+  // Subscribe to transactions and monthly budgets when account is active
   useEffect(() => {
-    if (!authReady || !verifiedUid || !accountLoaded) return;
+    if (!authReady || !authedUid || !accountLoaded) return;
 
     if (!isAccountActive) {
       setTransactions([]);
@@ -194,7 +173,7 @@ export default function App() {
     };
 
     const unsubTx = subscribeUserTransactions(
-      verifiedUid,
+      authedUid,
       (items) => {
         setTransactions(items);
         txLoaded = true;
@@ -206,7 +185,7 @@ export default function App() {
     );
 
     const unsubBudgets = subscribeUserBudgets(
-      verifiedUid,
+      authedUid,
       (map) => {
         setBudgets(map);
         budgetLoaded = true;
@@ -221,7 +200,7 @@ export default function App() {
       unsubTx();
       unsubBudgets();
     };
-  }, [authReady, verifiedUid, accountLoaded, isAccountActive]);
+  }, [authReady, authedUid, accountLoaded, isAccountActive]);
 
   const handleGoogleSignIn = async () => {
     setGoogleAuthError(null);
@@ -233,47 +212,6 @@ export default function App() {
       setGoogleAuthError(formatFirebaseAuthError(err));
     } finally {
       setIsGoogleSigningIn(false);
-    }
-  };
-
-  const handleCheckVerification = async () => {
-    if (!auth.currentUser) return;
-    setVerifyNotice(null);
-    setIsCheckingVerify(true);
-    try {
-      await auth.currentUser.reload();
-      await auth.currentUser.getIdToken(true);
-      const refreshed = auth.currentUser;
-      setFirebaseUser(refreshed);
-      if (refreshed.emailVerified) {
-        setEmailVerifiedFlag(true);
-        setAccountLoaded(false);
-        const ensured = await ensureCloudAccount(refreshed);
-        setAccount(ensured);
-        setAccountLoaded(true);
-      } else {
-        setVerifyNotice(
-          'Email vẫn chưa được xác minh. Vui lòng mở liên kết trong hộp thư (kiểm tra cả mục Spam) rồi bấm lại.'
-        );
-      }
-    } catch (err) {
-      setVerifyNotice(formatFirebaseAuthError(err));
-    } finally {
-      setIsCheckingVerify(false);
-    }
-  };
-
-  const handleResendVerification = async () => {
-    if (!auth.currentUser) return;
-    setVerifyNotice(null);
-    setIsResendingVerify(true);
-    try {
-      await sendEmailVerification(auth.currentUser);
-      setVerifyNotice(`Đã gửi lại email xác minh tới ${auth.currentUser.email}.`);
-    } catch (err) {
-      setVerifyNotice(formatFirebaseAuthError(err));
-    } finally {
-      setIsResendingVerify(false);
     }
   };
 
@@ -337,11 +275,11 @@ export default function App() {
   const currentBudget = budgets[selectedMonth];
 
   const handleSaveTransaction = async (input: TransactionInput, editingId?: string) => {
-    if (!verifiedUid) return;
+    if (!authedUid) return;
     if (editingId) {
-      await updateTransaction(verifiedUid, editingId, input);
+      await updateTransaction(authedUid, editingId, input);
     } else {
-      await createTransaction(verifiedUid, input);
+      await createTransaction(authedUid, input);
     }
   };
 
@@ -351,38 +289,38 @@ export default function App() {
   }, []);
 
   const handleSaveScannedEntries = async (entries: TransactionInput[]) => {
-    if (!verifiedUid) return;
-    await createTransactionBatch(verifiedUid, entries);
+    if (!authedUid) return;
+    await createTransactionBatch(authedUid, entries);
   };
 
   const handleDeleteTransaction = async (txId: string) => {
-    if (!verifiedUid) return;
-    await deleteTransaction(verifiedUid, txId);
+    if (!authedUid) return;
+    await deleteTransaction(authedUid, txId);
   };
 
   const handleSaveBudget = async (month: string, limitAmount: number, existsAlready: boolean) => {
-    if (!verifiedUid) return;
-    await upsertMonthlyBudget(verifiedUid, month, limitAmount, existsAlready);
+    if (!authedUid) return;
+    await upsertMonthlyBudget(authedUid, month, limitAmount, existsAlready);
   };
 
   const handleDeleteBudget = async (month: string) => {
-    if (!verifiedUid) return;
-    await deleteMonthlyBudget(verifiedUid, month);
+    if (!authedUid) return;
+    await deleteMonthlyBudget(authedUid, month);
   };
 
   const handleCurrencyChange = async (next: CurrencyCode) => {
-    if (!verifiedUid || next === currency) return;
+    if (!authedUid || next === currency) return;
     setAccount((prev) => (prev ? { ...prev, currency: next } : prev));
-    await updateAccountCurrency(verifiedUid, next);
+    await updateAccountCurrency(authedUid, next);
   };
 
   const handleSeedDemo = async () => {
-    if (!verifiedUid || isSeeding || account?.seededDemo) return;
+    if (!authedUid || isSeeding || account?.seededDemo) return;
     setIsSeeding(true);
     try {
       const targetDate =
         selectedMonth === todayISO.slice(0, 7) ? todayISO : `${selectedMonth}-15`;
-      await seedSampleTransactions(verifiedUid, targetDate);
+      await seedSampleTransactions(authedUid, targetDate);
     } finally {
       setIsSeeding(false);
     }
@@ -416,61 +354,9 @@ export default function App() {
     );
   }
 
-  // Email verification gate for Email/Password sign-ups
-  if (!emailVerifiedFlag) {
-    return (
-      <div className="min-h-screen bg-slate-100 flex items-center justify-center p-6">
-        <div className="w-full max-w-md bg-white border border-slate-200 rounded-2xl p-7 space-y-5">
-          <div className="w-11 h-11 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center">
-            <MailCheck className="w-5 h-5" />
-          </div>
-          <div className="space-y-2">
-            <h1 className="text-xl font-bold text-slate-900">Xác minh địa chỉ email</h1>
-            <p className="text-sm text-slate-600 leading-relaxed">
-              Để bảo vệ dữ liệu thu chi trên Cloud Firestore, vui lòng mở email xác minh đã gửi tới{' '}
-              <strong className="font-mono text-slate-900">{firebaseUser.email}</strong> (kiểm tra cả mục Spam), sau đó nhấn nút bên dưới.
-            </p>
-          </div>
-
-          {verifyNotice && (
-            <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-800 leading-relaxed">
-              {verifyNotice}
-            </div>
-          )}
-
-          <div className="space-y-2.5 pt-1">
-            <button
-              type="button"
-              onClick={handleCheckVerification}
-              disabled={isCheckingVerify}
-              className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 bg-emerald-700 text-white text-sm font-medium rounded-lg hover:bg-emerald-800 transition-colors disabled:opacity-60 cursor-pointer"
-            >
-              <RefreshCw className={`w-4 h-4 ${isCheckingVerify ? 'animate-spin' : ''}`} />
-              <span>{isCheckingVerify ? 'Đang kiểm tra...' : 'Tôi đã xác minh — Tiếp tục'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleResendVerification}
-              disabled={isResendingVerify}
-              className="w-full py-2.5 px-4 bg-white border border-slate-300 text-slate-700 text-sm font-medium rounded-lg hover:bg-slate-50 transition-colors disabled:opacity-60 cursor-pointer"
-            >
-              {isResendingVerify ? 'Đang gửi lại...' : 'Gửi lại email xác minh'}
-            </button>
-            <button
-              type="button"
-              onClick={handleSignOut}
-              className="w-full py-2 text-xs font-medium text-slate-500 hover:text-slate-800 cursor-pointer"
-            >
-              Đăng xuất / Dùng tài khoản khác
-            </button>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
   // Locked sub-account gate
   if (account && !account.isActive) {
+    const lockedLabel = account.username ? `@${account.username}` : account.email;
     return (
       <div className="min-h-screen bg-slate-100 flex items-center justify-center p-6">
         <div className="w-full max-w-md bg-white border border-slate-200 rounded-2xl p-7 space-y-5">
@@ -480,7 +366,7 @@ export default function App() {
           <div className="space-y-2">
             <h1 className="text-xl font-bold text-slate-900">Tài khoản đang tạm khóa</h1>
             <p className="text-sm text-slate-600 leading-relaxed">
-              Tài khoản <strong className="font-mono text-slate-900">{account.email}</strong> hiện đã bị quản trị viên khóa quyền truy cập. Vui lòng liên hệ quản trị viên để được mở khóa lại.
+              Tài khoản <strong className="font-mono text-slate-900">{lockedLabel}</strong> hiện đã bị quản trị viên khóa quyền truy cập. Vui lòng liên hệ quản trị viên để được mở khóa lại.
             </p>
           </div>
           <button
@@ -498,7 +384,8 @@ export default function App() {
 
   const isAdminUser =
     account?.role === 'admin' ||
-    (firebaseUser.email || '').toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase();
+    ((firebaseUser.email || '').toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase() &&
+      firebaseUser.emailVerified);
 
   const navItems: { id: ActiveTab; label: string; icon: typeof LayoutDashboard }[] = [
     { id: 'overview', label: 'Tổng quan', icon: LayoutDashboard },
@@ -525,7 +412,8 @@ export default function App() {
 
   const canSeedDemo = !account?.seededDemo;
   const displayName = account?.displayName || firebaseUser.displayName || 'Người dùng';
-  const accountSubLabel = `${firebaseUser.email || ''}${isAdminUser ? ' · Quản trị' : ''}`;
+  const baseHandle = account?.username ? `@${account.username}` : firebaseUser.email || '';
+  const accountSubLabel = `${baseHandle}${isAdminUser ? ' · Quản trị' : ''}`;
 
   return (
     <div className="min-h-screen bg-slate-100/70 text-slate-900 flex">
@@ -975,8 +863,8 @@ export default function App() {
             />
           )}
 
-          {activeTab === 'admin' && isAdminUser && verifiedUid && (
-            <AdminPanel currentUid={verifiedUid} />
+          {activeTab === 'admin' && isAdminUser && authedUid && (
+            <AdminPanel currentUid={authedUid} />
           )}
         </main>
       </div>

@@ -1,8 +1,6 @@
 import React, { useState } from 'react';
 import {
   createUserWithEmailAndPassword,
-  sendEmailVerification,
-  sendPasswordResetEmail,
   signInWithEmailAndPassword,
   updateProfile,
 } from 'firebase/auth';
@@ -17,8 +15,17 @@ import {
   UserPlus,
 } from 'lucide-react';
 import { auth } from '../firebase';
-import { formatFirebaseAuthError } from '../services/ledgerService';
-import { BOOTSTRAPPED_ADMIN_EMAIL } from '../types/ledger';
+import {
+  ensureCloudAccount,
+  formatFirebaseAuthError,
+  normalizeUsername,
+  resolveLoginIdentifier,
+} from '../services/ledgerService';
+import {
+  BLUEPRINT_LIMITS,
+  BOOTSTRAPPED_ADMIN_EMAIL,
+  USERNAME_EMAIL_DOMAIN,
+} from '../types/ledger';
 import editorialLedgerImg from '../assets/images/finance_ledger_editorial_1796534437497.jpg';
 
 interface SignInViewProps {
@@ -35,25 +42,24 @@ export function SignInView({
   googleAuthError,
 }: SignInViewProps) {
   const [tab, setTab] = useState<AuthTab>('login');
-  const [email, setEmail] = useState('');
+  const [identifier, setIdentifier] = useState('');
+  const [username, setUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [isResettingPass, setIsResettingPass] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [infoMessage, setInfoMessage] = useState<string | null>(null);
   const [imageFailed, setImageFailed] = useState(false);
 
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    setInfoMessage(null);
     setIsSubmitting(true);
     try {
-      await signInWithEmailAndPassword(auth, email.trim(), password);
+      const { authEmail } = resolveLoginIdentifier(identifier);
+      await signInWithEmailAndPassword(auth, authEmail, password);
     } catch (err) {
       setError(formatFirebaseAuthError(err));
     } finally {
@@ -64,11 +70,20 @@ export function SignInView({
   const handleRegisterSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    setInfoMessage(null);
 
     const cleanName = displayName.trim();
+    const cleanUsername = normalizeUsername(username);
+
     if (!cleanName) {
       setError('Vui lòng nhập tên hiển thị.');
+      return;
+    }
+    if (!BLUEPRINT_LIMITS.USERNAME_PATTERN.test(cleanUsername)) {
+      setError('Tên đăng nhập phải dài 3–32 ký tự (chữ thường, số, _, ., -).');
+      return;
+    }
+    if (cleanUsername === 'admin') {
+      setError('Tên đăng nhập "admin" thuộc quyền quản trị. Vui lòng chọn tên đăng nhập khác.');
       return;
     }
     if (password.length < 6) {
@@ -82,36 +97,17 @@ export function SignInView({
 
     setIsSubmitting(true);
     try {
-      const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
+      const syntheticEmail = `${cleanUsername}@${USERNAME_EMAIL_DOMAIN}`;
+      const cred = await createUserWithEmailAndPassword(auth, syntheticEmail, password);
       await updateProfile(cred.user, { displayName: cleanName });
-      try {
-        await sendEmailVerification(cred.user);
-      } catch {
-        // User can resend verification email from the verification gate
-      }
+      await ensureCloudAccount(cred.user, {
+        username: cleanUsername,
+        displayName: cleanName,
+      });
     } catch (err) {
       setError(formatFirebaseAuthError(err));
     } finally {
       setIsSubmitting(false);
-    }
-  };
-
-  const handleForgotPassword = async () => {
-    setError(null);
-    setInfoMessage(null);
-    const cleanEmail = email.trim();
-    if (!cleanEmail || !cleanEmail.includes('@')) {
-      setError('Vui lòng nhập địa chỉ email của bạn vào ô Email trước khi đặt lại mật khẩu.');
-      return;
-    }
-    setIsResettingPass(true);
-    try {
-      await sendPasswordResetEmail(auth, cleanEmail);
-      setInfoMessage(`Đã gửi liên kết đặt lại mật khẩu tới ${cleanEmail}. Vui lòng kiểm tra hộp thư.`);
-    } catch (err) {
-      setError(formatFirebaseAuthError(err));
-    } finally {
-      setIsResettingPass(false);
     }
   };
 
@@ -132,7 +128,7 @@ export function SignInView({
               Ghi chép chi thu mỗi ngày, đồng bộ đám mây hoàn toàn miễn phí.
             </h1>
             <p className="text-sm sm:text-base text-slate-300 leading-relaxed">
-              Theo dõi thu nhập, quét ảnh hóa đơn nhận diện món hàng tự động và quản lý toàn bộ tài khoản con trực tiếp trên Cloud Firestore.
+              Tạo tài khoản nhanh chỉ với tên đăng nhập và mật khẩu (không cần email), theo dõi chi tiêu hằng ngày và quản lý toàn bộ tài khoản con trên Cloud Firestore.
             </p>
           </div>
 
@@ -169,8 +165,8 @@ export function SignInView({
             </div>
             <div className="space-y-1">
               <PieChart className="w-4 h-4 text-emerald-400" />
-              <p className="font-semibold text-white">Quét ảnh thông minh</p>
-              <p className="text-slate-400">Chụp hóa đơn hoặc món hàng để điền bảng nhanh.</p>
+              <p className="font-semibold text-white">Đăng ký nhanh</p>
+              <p className="text-slate-400">Chỉ cần tên đăng nhập, bỏ qua xác thực email.</p>
             </div>
             <div className="space-y-1">
               <Cloud className="w-4 h-4 text-emerald-400" />
@@ -196,8 +192,7 @@ export function SignInView({
             <div className="space-y-1.5">
               <h2 className="text-xl font-bold text-slate-900">Bắt đầu với Sổ Thu Chi</h2>
               <p className="text-xs text-slate-500 leading-relaxed">
-                Đăng nhập bằng Google để vào ngay, hoặc tạo tài khoản Email riêng. Tài khoản quản trị mặc định:{' '}
-                <span className="font-mono text-slate-700">{BOOTSTRAPPED_ADMIN_EMAIL}</span>.
+                Tạo tài khoản ngay bằng tên đăng nhập, hoặc đăng nhập Google ({BOOTSTRAPPED_ADMIN_EMAIL} vào thẳng quyền Admin).
               </p>
             </div>
 
@@ -229,7 +224,7 @@ export function SignInView({
                 <div className="w-full border-t border-slate-200" />
               </div>
               <div className="relative flex justify-center text-xs">
-                <span className="bg-white px-3 text-slate-400">hoặc dùng Email & Mật khẩu</span>
+                <span className="bg-white px-3 text-slate-400">hoặc dùng Tên đăng nhập</span>
               </div>
             </div>
 
@@ -239,7 +234,6 @@ export function SignInView({
                 onClick={() => {
                   setTab('login');
                   setError(null);
-                  setInfoMessage(null);
                 }}
                 className={`py-2 text-sm font-medium rounded-lg transition-colors cursor-pointer ${
                   tab === 'login'
@@ -247,14 +241,13 @@ export function SignInView({
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                Đăng nhập Email
+                Đăng nhập
               </button>
               <button
                 type="button"
                 onClick={() => {
                   setTab('register');
                   setError(null);
-                  setInfoMessage(null);
                 }}
                 className={`py-2 text-sm font-medium rounded-lg transition-colors cursor-pointer ${
                   tab === 'register'
@@ -269,35 +262,25 @@ export function SignInView({
             {tab === 'login' ? (
               <form onSubmit={handleLoginSubmit} className="space-y-4">
                 <div className="space-y-1.5">
-                  <label htmlFor="login-email" className="text-xs font-medium text-slate-700 block">
-                    Địa chỉ Email
+                  <label htmlFor="login-identifier" className="text-xs font-medium text-slate-700 block">
+                    Tên đăng nhập
                   </label>
                   <input
-                    id="login-email"
-                    type="email"
+                    id="login-identifier"
+                    type="text"
                     required
-                    autoComplete="email"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="email@example.com"
-                    className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:border-emerald-600"
+                    autoComplete="username"
+                    value={identifier}
+                    onChange={(e) => setIdentifier(e.target.value)}
+                    placeholder="vd: minhkien"
+                    className="w-full px-3.5 py-2.5 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:border-emerald-600"
                   />
                 </div>
 
                 <div className="space-y-1.5">
-                  <div className="flex items-center justify-between">
-                    <label htmlFor="login-password" className="text-xs font-medium text-slate-700 block">
-                      Mật khẩu
-                    </label>
-                    <button
-                      type="button"
-                      onClick={handleForgotPassword}
-                      disabled={isResettingPass}
-                      className="text-xs font-medium text-emerald-700 hover:underline cursor-pointer disabled:opacity-50"
-                    >
-                      {isResettingPass ? 'Đang gửi...' : 'Quên mật khẩu?'}
-                    </button>
-                  </div>
+                  <label htmlFor="login-password" className="text-xs font-medium text-slate-700 block">
+                    Mật khẩu
+                  </label>
                   <div className="relative">
                     <input
                       id="login-password"
@@ -326,18 +309,12 @@ export function SignInView({
                   </div>
                 )}
 
-                {infoMessage && (
-                  <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 leading-relaxed">
-                    {infoMessage}
-                  </div>
-                )}
-
                 <button
                   type="submit"
                   disabled={isSubmitting}
                   className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 bg-emerald-700 text-white text-sm font-medium rounded-lg hover:bg-emerald-800 transition-colors disabled:opacity-60 cursor-pointer"
                 >
-                  <span>{isSubmitting ? 'Đang đăng nhập...' : 'Đăng nhập bằng Email'}</span>
+                  <span>{isSubmitting ? 'Đang đăng nhập...' : 'Đăng nhập'}</span>
                   <ArrowRight className="w-4 h-4" />
                 </button>
               </form>
@@ -360,19 +337,20 @@ export function SignInView({
                 </div>
 
                 <div className="space-y-1.5">
-                  <label htmlFor="reg-email" className="text-xs font-medium text-slate-700 block">
-                    Địa chỉ Email
+                  <label htmlFor="reg-username" className="text-xs font-medium text-slate-700 block">
+                    Tên đăng nhập (không cần email)
                   </label>
                   <input
-                    id="reg-email"
-                    type="email"
+                    id="reg-username"
+                    type="text"
                     required
-                    autoComplete="email"
-                    maxLength={160}
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="vd: minhkien@gmail.com"
-                    className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:border-emerald-600"
+                    minLength={3}
+                    maxLength={32}
+                    autoComplete="username"
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                    placeholder="vd: minhkien (chữ thường, số, _, ., -)"
+                    className="w-full px-3.5 py-2.5 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:border-emerald-600"
                   />
                 </div>
 
@@ -423,7 +401,7 @@ export function SignInView({
                   className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 bg-emerald-700 text-white text-sm font-medium rounded-lg hover:bg-emerald-800 transition-colors disabled:opacity-60 cursor-pointer"
                 >
                   <UserPlus className="w-4 h-4" />
-                  <span>{isSubmitting ? 'Đang tạo tài khoản...' : 'Tạo tài khoản & Xác minh Email'}</span>
+                  <span>{isSubmitting ? 'Đang tạo tài khoản...' : 'Tạo tài khoản & Bắt đầu ngay'}</span>
                 </button>
               </form>
             )}
