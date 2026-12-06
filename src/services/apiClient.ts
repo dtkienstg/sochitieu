@@ -20,6 +20,11 @@ export async function recognizeItemsFromImage(
 
   const data = (await res.json().catch(() => ({}))) as { error?: string } & RecognizeItemsResponse;
   if (!res.ok) {
+    if (!data.error && (res.status === 404 || res.status === 405)) {
+      throw new Error(
+        'Tính năng quét ảnh AI cần máy chủ backend (AI Studio hoặc Render), chưa hỗ trợ trên host tĩnh như GitHub Pages. Bạn vẫn có thể bấm “Thêm dòng” bên dưới để nhập chi tiêu thủ công.'
+      );
+    }
     throw new Error(data.error || `Yêu cầu nhận diện thất bại (${res.status})`);
   }
   return data;

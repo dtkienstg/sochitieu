@@ -19,6 +19,7 @@ import {
 import { auth } from '../firebase';
 import { formatFirebaseAuthError } from '../services/ledgerService';
 import { BOOTSTRAPPED_ADMIN_EMAIL } from '../types/ledger';
+import editorialLedgerImg from '../assets/images/finance_ledger_editorial_1796534437497.jpg';
 
 interface SignInViewProps {
   onGoogleSignIn: () => void;
@@ -138,7 +139,7 @@ export function SignInView({
           <div className="relative rounded-2xl overflow-hidden border border-slate-800 bg-slate-900 aspect-4/3 max-h-72 w-full">
             {!imageFailed ? (
               <img
-                src="/src/assets/images/finance_ledger_editorial_1796534437497.jpg"
+                src={editorialLedgerImg}
                 alt="Sổ ghi chép tài chính cá nhân tối giản trên bàn đá"
                 referrerPolicy="no-referrer"
                 onError={() => setImageFailed(true)}
